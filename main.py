@@ -9,7 +9,7 @@ import re
 from contextlib import asynccontextmanager
 from typing import Optional
 
-import anthropic
+from groq import Groq
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -17,13 +17,13 @@ from pydantic import BaseModel
 from vector_store import CatalogVectorStore
 
 # ─── Config ────────────────────────────────────────────────────────────────────
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-MODEL = "claude-3-5-haiku-20241022"
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+MODEL = "llama3-70b-8192"
 CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog.json")
 
 # ─── Global singletons ─────────────────────────────────────────────────────────
 store = CatalogVectorStore(catalog_path=CATALOG_PATH)
-client: Optional[anthropic.Anthropic] = None
+client: Optional[Groq] = None
 
 
 @asynccontextmanager
@@ -31,9 +31,9 @@ async def lifespan(app: FastAPI):
     global client
     print("[Startup] Building retrieval index...")
     store.build()
-    if ANTHROPIC_API_KEY:
+    if GROQ_API_KEY:
         print("[Startup] Initialising Anthropic client...")
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = Groq(api_key=GROQ_API_KEY)
         print("[Startup] Ready.")
     else:
         print("[Startup] WARNING: ANTHROPIC_API_KEY not set. /chat will return 503.")
@@ -297,20 +297,20 @@ async def chat(req: ChatRequest):
     system_prompt, api_messages = _build_prompt(req.messages)
 
     try:
-        response = client.messages.create(
+        response = client.chat.completions.create(
             model=MODEL,
             max_tokens=1024,
             system=system_prompt,
             messages=api_messages,
         )
-    except anthropic.AuthenticationError:
+    except Exception as e:
         raise HTTPException(status_code=401, detail="Invalid Anthropic API key.")
     except anthropic.RateLimitError:
         raise HTTPException(status_code=429, detail="Rate limit reached. Retry shortly.")
     except anthropic.APIError as e:
         raise HTTPException(status_code=502, detail=f"LLM API error: {e}")
 
-    raw = response.content[0].text.strip()
+    raw = response.choices[0].message.content.strip()
     parsed = _extract_json(raw)
 
     if not parsed:
